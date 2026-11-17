@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="description" content="AI Office HQ • 4 Chiefs Command Center" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <title>AI Office HQ • 4 Chiefs Command</title>
+    <script>
+      if (!window.location.search) {
+        window.history.replaceState(null, '', '?demo');
+      }
+    </script>
+    <style>
+      #chief-chat-box {
+        position: fixed; bottom: 18px; right: 18px; width: 340px; max-width: calc(100vw - 36px);
+        background: rgba(15, 23, 42, 0.94); backdrop-filter: blur(12px);
+        border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 16px;
+        color: #f8fafc; font-family: system-ui, sans-serif; z-index: 9999;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); overflow: hidden;
+      }
+      #chief-chat-header {
+        padding: 12px 14px; background: rgba(255, 95, 46, 0.18);
+        border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+        font-weight: 600; font-size: 13px; display: flex; justify-content: space-between; align-items: center;
+      }
+      #chief-messages {
+        height: 190px; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 13px;
+      }
+      .msg-user { align-self: flex-end; background: #ff5f2e; color: #fff; padding: 8px 12px; border-radius: 12px 12px 2px 12px; max-width: 82%; }
+      .msg-bot { align-self: flex-start; background: rgba(255, 255, 255, 0.1); padding: 8px 12px; border-radius: 12px 12px 12px 2px; max-width: 88%; line-height: 1.4; }
+      .quick-chips { display: flex; gap: 6px; padding: 6px 10px; overflow-x: auto; border-top: 1px solid rgba(255,255,255,0.08); }
+      .quick-chips button {
+        background: rgba(255,255,255,0.1); border: none; color: #e2e8f0; font-size: 11px;
+        padding: 4px 9px; border-radius: 99px; cursor: pointer; white-space: nowrap;
+      }
+      #chief-form { display: flex; border-top: 1px solid rgba(255, 255, 255, 0.1); }
+      #chief-input {
+        flex: 1; background: transparent; border: none; color: #fff; padding: 10px 12px; font-size: 13px; outline: none;
+      }
+      #chief-send {
+        background: #ff5f2e; color: #fff; border: none; padding: 0 16px; font-weight: 600; cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+
+    <div id="chief-chat-box">
+      <div id="chief-chat-header">
+        <span>🏢 AI Office HQ (Alpha • Aura • Apex • Atlas)</span>
+        <span style="font-size:11px; color:#4ade80;">● LIVE</span>
+      </div>
+      <div id="chief-messages">
+        <div class="msg-bot">வணக்கம்! நாலு சீஃப்களும் கேபின்ல ரெடியா இருக்கோம். யாருகிட்ட பேசணும்?</div>
+      </div>
+      <div class="quick-chips">
+        <button onclick="sendQuick('Report here all chiefs')">All Chiefs Report</button>
+        <button onclick="sendQuick('Hi Alpha')">Hi Alpha</button>
+        <button onclick="sendQuick('Canva poster ready pannu')">Canva Poster</button>
+        <button onclick="sendQuick('Stock & sales check')">Sales & Stock</button>
+      </div>
+      <form id="chief-form">
+        <input id="chief-input" type="text" placeholder="Type command (e.g. Hi Alpha)..." autocomplete="off" />
+        <button id="chief-send" type="submit">Send</button>
+      </form>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+    <script>
+      const form = document.getElementById('chief-form');
+      const input = document.getElementById('chief-input');
+      const box = document.getElementById('chief-messages');
+
+      function addMsg(text, cls) {
+        const div = document.createElement('div');
+        div.className = cls;
+        div.textContent = text;
+        box.appendChild(div);
+        box.scrollTop = box.scrollHeight;
+      }
+
+      window.sendQuick = (txt) => { input.value = txt; form.dispatchEvent(new Event('submit')); };
+
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const msg = input.value.trim();
+        if (!msg) return;
+        addMsg(msg, 'msg-user');
+        input.value = '';
+        try {
+          const res = await fetch('/api/chat', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ message: msg })
+          });
+          const data = await res.json();
+          addMsg(data.reply || 'Done!', 'msg-bot');
+        } catch {
+          addMsg('Chiefs online! Command received.', 'msg-bot');
+        }
+      });
+    </script>
+  </body>
+</html>

@@ -48,7 +48,10 @@ class Store {
   }
 
   replace(state: WorldState) {
-    this.state = state;
+    this.state = state ?? createState();
+    if (this.selected && !this.state.agents[this.selected]) {
+      this.selected = null;
+    }
     this.emitEffects([{ kind: 'reset' }]);
     this.emit();
   }

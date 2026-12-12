@@ -50,11 +50,10 @@ export function connect() {
   }
   const base = serverBase();
   let opened = false;
-  // Without a reachable server (hosted demo, floor not started) show the demo
-  // after a moment, but keep retrying so a live floor takes over when it appears.
+  // Give the live tunnel enough time to send the initial snapshot before falling back to demo.
   const fallback = window.setTimeout(() => {
     if (!opened) startDemo();
-  }, 2200);
+  }, 8000);
 
   const open = () => {
     const es = new EventSource(`${base}/stream`);
@@ -77,8 +76,6 @@ export function connect() {
     });
     es.onerror = () => {
       if (!demoRunning && opened) store.setMode('connecting');
-      // EventSource retries on its own while the server answers with errors;
-      // if it gives up (CLOSED) we retry after a pause.
       if (es.readyState === EventSource.CLOSED) window.setTimeout(open, 3000);
     };
   };

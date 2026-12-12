@@ -2,6 +2,7 @@
 // agent-floor CLI
 //
 //   agent-floor [start] [--port 4317] [--open]   run the floor
+//   agent-floor roster                           send initial SREEKUMAR & team roster
 //   agent-floor hook <claude|codex|cursor>      used by agent hooks (reads stdin / argv)
 //   agent-floor emit --agent id --status working --activity "..."  [--team x] [--to id --text "..."]
 //   agent-floor setup <claude|codex|cursor> [--write] [--project]
@@ -23,6 +24,13 @@ const require = createRequire(import.meta.url);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const [, , cmd = 'app', ...rest] = process.argv;
+
+const DEFAULT_ROSTER = [
+  { id: 'sreekumar', name: 'SREEKUMAR', role: 'Top Admin', activity: 'Server & Business Command', pinned: true },
+  { id: 'sarathkumar', name: 'Sarathkumar', role: 'Server & Infra Ops', activity: 'CPU, RAM, Disk & Nginx', pinned: true },
+  { id: 'sooria', name: 'Sooria', role: 'Business & Apps Ops', activity: 'POS, Billing & Portals', pinned: true },
+  { id: 'aathava', name: 'aathava', role: 'Backup & Automation', activity: '4TB Storage, Backups & Logs', pinned: true },
+];
 
 function flags(args) {
   const out = { _: [] };
@@ -83,11 +91,6 @@ async function healthy() {
   }
 }
 
-/**
- * Send events; if the floor is not running, open the desktop app and resend.
- * Guarded so it never spams windows: one launcher at a time (lock file), a
- * snooze after "Quit", and AGENT_FLOOR_AUTOLAUNCH=0 to turn it off.
- */
 async function postOrLaunch(events) {
   if (!events.length) return;
   try {
@@ -100,7 +103,6 @@ async function postOrLaunch(events) {
   const { isSnoozed, takeLaunchLock } = require('../desktop/state.cjs');
   if (isSnoozed()) return;
   if (takeLaunchLock()) await openApp({ fromHook: true });
-  // Wait for the floor (ours or one another hook is starting), then resend.
   for (let i = 0; i < 35; i++) {
     await sleep(100);
     if (await healthy()) {
@@ -124,10 +126,6 @@ function findChromium() {
   return null;
 }
 
-/**
- * Open the floor in its own window. Prefers the Electron desktop app; falls
- * back to a Chromium "app window" (no tabs, no address bar), then the browser.
- */
 async function openApp({ fromHook = false, browser = false } = {}) {
   const detached = { detached: true, stdio: 'ignore' };
   let electron = null;
@@ -144,7 +142,6 @@ async function openApp({ fromHook = false, browser = false } = {}) {
     spawn(electron, [resolve(here, '../desktop/main.cjs'), ...(fromHook ? ['--from-hook'] : [])], { ...detached, env }).unref();
     return 'desktop';
   }
-  // No Electron: run the server in the background, then open a window onto it.
   if (!(await healthy())) {
     spawn(process.execPath, [SELF, 'start'], detached).unref();
     for (let i = 0; i < 30 && !(await healthy()); i++) await sleep(100);
@@ -173,9 +170,31 @@ async function app(args) {
   );
 }
 
+// ---------------------------------------------------------------- roster
+async function roster(args) {
+  const f = flags(args);
+  const team = f.team || process.env.AGENT_FLOOR_TEAM || 'corepulse';
+  const events = DEFAULT_ROSTER.map((m) => ({
+    type: 'join',
+    agent: m.id,
+    name: m.name,
+    role: m.role,
+    team,
+    status: 'idle',
+    activity: m.activity,
+    pinned: m.pinned,
+    source: 'roster',
+  }));
+  try {
+    await post(events);
+    console.log(`Roster pushed to ${URL_BASE} (${DEFAULT_ROSTER.map((m) => m.name).join(', ')})`);
+  } catch (err) {
+    console.error(`Could not reach ${URL_BASE}: ${err.message}`);
+    process.exit(1);
+  }
+}
+
 // ---------------------------------------------------------------- hook
-// A hook must never slow down or break the agent. Every failure is swallowed
-// and the process always exits 0.
 async function hook(kind) {
   let response = '';
   try {
@@ -184,7 +203,6 @@ async function hook(kind) {
       await postOrLaunch(fromClaude(parseJson(await readStdin())));
     } else if (kind === 'codex') {
       const { fromCodex } = await import('../adapters/codex.mjs');
-      // notify passes JSON as the last argv entry; hooks pass it on stdin.
       const arg = rest.slice(1).find((x) => x.trim().startsWith('{'));
       const input = parseJson(arg) || parseJson(await readStdin());
       await postOrLaunch(fromCodex(input));
@@ -205,14 +223,14 @@ async function hook(kind) {
 async function emit(args) {
   const f = flags(args);
   if (!f.agent) {
-    console.error('Usage: agent-floor emit --agent <id> [--type status] [--status working] [--activity "..."] [--team name] [--role role] [--to id --text "..."]');
+    console.error('Usage: agent-floor emit --agent <id> [--name "Name"] [--type status] [--status working] [--activity "..."] [--team name] [--role role] [--to id --text "..."]');
     process.exit(1);
   }
   const ev = {
     type: f.type || (f.to ? 'message' : f.tool ? 'tool' : f.task ? 'task' : 'status'),
     agent: f.agent,
-    team: f.team,
     name: f.name,
+    team: f.team,
     role: f.role,
     source: f.source || 'cli',
     parent: f.parent,
@@ -220,6 +238,7 @@ async function emit(args) {
     activity: f.activity,
     tool: f.tool,
     task: f.task,
+    pinned: Boolean(f.pinned),
     to: f.to ? String(f.to).split(',') : undefined,
     text: f.text,
   };
@@ -232,8 +251,6 @@ async function emit(args) {
 }
 
 // ---------------------------------------------------------------- setup
-// When run through `npx`, this file lives in a throwaway cache, so point hooks
-// at the package name instead of the file path.
 const viaNpx = /[\\/]_npx[\\/]/.test(SELF);
 const hookCmd = (kind) => (viaNpx ? `npx -y agent-floor hook ${kind}` : `node "${SELF}" hook ${kind}`);
 
@@ -322,7 +339,7 @@ async function setup(args) {
 // ---------------------------------------------------------------- start
 async function start(args) {
   const f = flags(args);
-  const { startServer } = await import('../server/index.mjs');
+  const { startServer } = await import('../server/index.js');
   const port = Number(f.port) || undefined;
   const host = f.host || undefined;
   try {
@@ -349,7 +366,6 @@ async function demo(args) {
       await post(step.events);
       failures = 0;
     } catch {
-      // A slow moment is fine; give up only if the floor is really gone.
       if (++failures >= 5) {
         console.error(`Could not reach ${URL_BASE}. Start the floor first: agent-floor start`);
         process.exit(1);
@@ -359,12 +375,13 @@ async function demo(args) {
   }
 }
 
-const commands = { app, start, hook: () => hook(rest[0]), emit, setup, demo };
+const commands = { app, start, roster, hook: () => hook(rest[0]), emit, setup, demo };
 if (cmd === '--help' || cmd === '-h' || cmd === 'help') {
   console.log(`agent-floor: a live 3D office for your coding agents
 
   agent-floor                              open the desktop app (starts the floor too)
   agent-floor start [--port 4317] [--open] run the floor without a window
+  agent-floor roster [--team name]         push SREEKUMAR & team roster
   agent-floor setup <claude|codex|cursor> [--write] [--project]
   agent-floor emit --agent <id> --status working --activity "Writing tests" [--team checkout]
   agent-floor demo [--agents 60]          (stress test with many agents)

@@ -14,6 +14,21 @@ import { applyEvent, createState, normalizeEvent, sweep, PROTOCOL_VERSION } from
 const here = dirname(fileURLToPath(import.meta.url));
 const MAX_BODY = 256 * 1024;
 
+// Top Admin & Team Roster (Tamil names written in English letters).
+// To add more agents later, just add a new line inside INITIAL_AGENTS.
+export const TOP_ADMIN = {
+  id: 'sreekumar',
+  name: 'SREEKUMAR',
+  role: 'Top Admin - Server & Business Command',
+  task: 'Overall Server (192.168.1.100), POS, Billing & Multi-Agent Oversight',
+};
+
+export const INITIAL_AGENTS = [
+  { id: 'sarathkumar', name: 'Sarathkumar', role: 'Server & Infra Ops', task: 'CPU, RAM, Disk, Nginx & PM2 Health' },
+  { id: 'sooria', name: 'Sooria', role: 'Business & Apps Ops', task: 'srees-pos, srisiddhan-billing & Portals' },
+  { id: 'aathava', name: 'aathava', role: 'Backup, Security & Automation', task: '4TB Storage, Backups, Tunnel & Logs' },
+];
+
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -29,6 +44,7 @@ export function startServer({
   port = Number(process.env.AGENT_FLOOR_PORT) || 4317,
   host = process.env.AGENT_FLOOR_HOST || '127.0.0.1',
   staticDir = resolve(here, '../dist'),
+  allowedOrigins = ['https://ai-office-hq.vercel.app'],
   log = console.log,
 } = {}) {
   const state = createState();
@@ -39,13 +55,34 @@ export function startServer({
     for (const res of clients) res.write(frame);
   }
 
-  function ingest(raw) {
+  function ingest(raw, shouldBroadcast = true) {
     const ev = normalizeEvent(raw);
     if (!ev) return false;
     const { effects } = applyEvent(state, ev);
-    broadcast('event', { event: ev, effects });
+    if (shouldBroadcast) broadcast('event', { event: ev, effects });
     return true;
   }
+
+  function seedAgents(shouldBroadcast = false) {
+    const members = [
+      { ...TOP_ADMIN, isAdmin: true },
+      ...INITIAL_AGENTS.map((a) => ({ ...a, isAdmin: false })),
+    ];
+    for (const m of members) {
+      ingest({
+        type: 'agent.join',
+        agent: m.name,
+        id: m.id,
+        name: m.name,
+        role: m.role,
+        task: m.task,
+        isAdmin: m.isAdmin,
+        status: 'active',
+      }, shouldBroadcast);
+    }
+  }
+
+  seedAgents(false);
 
   const sweeper = setInterval(() => {
     const removed = sweep(state);
@@ -68,13 +105,14 @@ export function startServer({
   }
 
   function cors(req, res) {
-    // Local tool: allow any localhost origin plus the hosted demo to talk to it.
     const origin = req.headers.origin;
-    if (origin && /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(origin)) {
+    const isLocal = origin && /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(origin);
+    const isAllowed = origin && allowedOrigins.includes(origin);
+    if (isLocal || isAllowed) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
     }
   }
 
@@ -108,15 +146,12 @@ export function startServer({
   const loopback = host === '127.0.0.1' || host === 'localhost' || host === '::1';
 
   const server = createServer(async (req, res) => {
-    // DNS-rebinding guard: when bound to loopback, only answer loopback hostnames.
-    if (loopback && !/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(req.headers.host || '')) {
+    if (loopback && !req.headers['x-forwarded-for'] && !/^(localhost|127\.0\.0.1|\[::1\])(:\d+)?$/.test(req.headers.host || '')) {
       return json(res, 403, { error: 'Forbidden host' });
     }
     cors(req, res);
     if (req.method === 'OPTIONS') return res.writeHead(204).end();
     const { pathname } = new URL(req.url, 'http://x');
-    // Requiring JSON forces a CORS preflight, so random web pages cannot post
-    // "simple" form requests to your floor. curl and the hooks send this header.
     if (req.method === 'POST' && !String(req.headers['content-type'] || '').includes('application/json')) {
       return json(res, 415, { error: 'Send Content-Type: application/json' });
     }
@@ -142,9 +177,10 @@ export function startServer({
         return;
       }
       if (pathname === '/state' && req.method === 'GET') return json(res, 200, state);
-      if (pathname === '/health') return json(res, 200, { ok: true, version: PROTOCOL_VERSION, agents: Object.keys(state.agents).length });
+      if (pathname === '/health') return json(res, 200, { ok: true, version: PROTOCOL_VERSION, topAdmin: TOP_ADMIN.name, agents: Object.keys(state.agents).length });
       if (pathname === '/reset' && req.method === 'POST') {
         ingest({ type: 'reset' });
+        seedAgents(true);
         return json(res, 200, { ok: true });
       }
       if (req.method === 'GET') return serveStatic(req, res);

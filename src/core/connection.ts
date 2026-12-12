@@ -1,14 +1,15 @@
 import { createScript } from '../../shared/demo-script.js';
 import type { Effect, FloorEvent, WorldState } from '../../shared/protocol';
 import { store } from './store';
-import { DEMO_ONLY } from '../config';
+import { DEMO_ONLY, SERVER_URL } from '../config';
 
 const params = new URLSearchParams(location.search);
 
-/** Where the floor server lives. Same origin by default; `?server=` overrides. */
+/** Where the floor server lives. Uses `?server=`, `SERVER_URL`, or same origin. */
 function serverBase() {
   const explicit = params.get('server');
   if (explicit) return explicit.replace(/\/$/, '');
+  if (SERVER_URL) return SERVER_URL.replace(/\/$/, '');
   return '';
 }
 
@@ -43,7 +44,7 @@ export function isDemoRunning() {
 }
 
 export function connect() {
-  if (params.has('demo') || (DEMO_ONLY && !params.has('server'))) {
+  if (params.has('demo') || (DEMO_ONLY && !params.has('server') && !SERVER_URL)) {
     startDemo();
     return;
   }

@@ -41,11 +41,12 @@ function titleCase(value) {
  */
 export function normalizeEvent(raw, now = Date.now()) {
   if (!raw || typeof raw !== 'object') return null;
-  const type = EVENT_TYPES.includes(raw.type) ? raw.type : null;
+  const rawType = typeof raw.type === 'string' ? raw.type.replace(/^agent\./, '') : raw.type;
+  const type = EVENT_TYPES.includes(rawType) ? rawType : null;
   if (!type) return null;
   if (type === 'reset') return { type, ts: now };
 
-  const agentRaw = typeof raw.agent === 'object' && raw.agent ? raw.agent : { id: raw.agent };
+  const agentRaw = typeof raw.agent === 'object' && raw.agent ? raw.agent : { id: raw.agent ?? raw.id };
   const agentId = agentRaw.id != null ? String(agentRaw.id).slice(0, 128) : null;
   if (!agentId) return null;
 
@@ -67,6 +68,7 @@ export function normalizeEvent(raw, now = Date.now()) {
     tool: clip(raw.tool, 40),
     text: clip(raw.text),
     task: clip(raw.task, 120),
+    pinned: Boolean(raw.pinned ?? raw.isAdmin),
     to: undefined,
     subagent: undefined,
   };
@@ -75,8 +77,6 @@ export function normalizeEvent(raw, now = Date.now()) {
     const list = Array.isArray(raw.to) ? raw.to : [raw.to];
     ev.to = list.filter((x) => x != null).map((x) => String(x).slice(0, 128)).slice(0, 16);
   }
-  // Adapters that only know "a subagent of type X under session Y" pass a hint.
-  // The reducer binds the hint to a concrete desk (see resolveSubagent).
   if (raw.subagent && typeof raw.subagent === 'object') {
     ev.subagent = {
       key: raw.subagent.key != null ? String(raw.subagent.key).slice(0, 128) : undefined,
@@ -122,6 +122,7 @@ function ensureAgent(state, ev, now) {
       status: 'idle',
       activity: undefined,
       tool: undefined,
+      pinned: Boolean(ev.pinned),
       joinedAt: now,
       lastSeen: now,
       history: [],
@@ -132,17 +133,13 @@ function ensureAgent(state, ev, now) {
     if (ev.role) agent.role = ev.role;
     if (ev.source) agent.source = ev.source;
     if (ev.parent) agent.parent = ev.parent;
+    if (ev.pinned) agent.pinned = true;
     if (ev.team && ev.team !== agent.team) agent.team = ev.team;
     agent.lastSeen = now;
   }
   return agent;
 }
 
-/**
- * When an adapter reports work done inside a subagent it can only say
- * "subagent of type T (opaque key K) under parent P". Bind that to the oldest
- * unbound, still-active desk of the same type, or open a new desk.
- */
 function resolveSubagent(state, ev) {
   if (!ev.subagent) return ev;
   const parentId = ev.agent;
@@ -198,7 +195,6 @@ export function applyEvent(state, rawEv) {
       agent.status = ev.status || 'idle';
       if (ev.activity) agent.activity = ev.activity;
       if (ev.parent) {
-        // A spawned agent: the parent briefs it.
         effects.push({ kind: 'message', from: ev.parent, to: agent.id, text: ev.text || ev.activity || 'New task' });
       }
       pushHistory(agent, { ts: now, kind: 'join', text: ev.activity || 'Joined' });
@@ -251,8 +247,7 @@ export function applyEvent(state, rawEv) {
 }
 
 /**
- * Drop offline agents after a short grace period, finished helpers (agents with a
- * parent) after they have had time to celebrate, and anything silent for hours.
+ * Drop temporary offline/helper agents while keeping pinned roster agents alive.
  */
 export function sweep(
   state,
@@ -261,6 +256,7 @@ export function sweep(
 ) {
   const removed = [];
   for (const a of Object.values(state.agents)) {
+    if (a.pinned) continue;
     const age = now - a.lastSeen;
     if (
       (a.status === 'offline' && age > offlineMs) ||
